@@ -425,6 +425,18 @@ Deploy now writes the plugin class and upgrades markers left by earlier deploys.
   and storage. Reports when an auto-parameter requires function-wide custom storage;
   rejects conflicting typedefs rather than changing their other uses.
 
+### Fixed — `const` / `volatile` in prototypes and type names no longer fail the call
+
+`set_function_prototype` with `void __fastcall F(const char *s)` failed with
+`Can't resolve datatype: const char *`, because Ghidra's signature parser and data type
+lookup know nothing of C cv-qualifiers. When a prototype (or a type name passed to any tool
+that resolves one, e.g. `set_variable_type`) does not resolve as written, it is retried once
+with whole-word `const` / `volatile` removed in any position (`const char *`, `char const *`,
+`char * const`). Names that resolve as written are untouched, so a type literally named
+`Foo<char const *>` still matches exactly, and a genuinely unknown type still fails, now
+naming the unqualified type. A prototype that needed the retry succeeds with a warning that
+the qualifiers were dropped.
+
 ### Fixed — integer and object-array parameters no longer bind lossily
 
 - `int` parameters reject fractional, out-of-range and missing required values

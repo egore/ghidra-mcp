@@ -203,6 +203,18 @@ nothing by design, and that still counts as connected.
   mcp 2.x migration above, the SDK itself no longer answers a cancelled request;
   the stdio test that pins this still passes unchanged.)
 
+### Fixed — `const` / `volatile` in prototypes and type names no longer fail the call
+
+`set_function_prototype` with `void __fastcall F(const char *s)` failed with
+`Can't resolve datatype: const char *`, because Ghidra's signature parser and data type
+lookup know nothing of C cv-qualifiers. When a prototype (or a type name passed to any tool
+that resolves one, e.g. `set_variable_type`) does not resolve as written, it is retried once
+with whole-word `const` / `volatile` removed in any position (`const char *`, `char const *`,
+`char * const`). Names that resolve as written are untouched, so a type literally named
+`Foo<char const *>` still matches exactly, and a genuinely unknown type still fails, now
+naming the unqualified type. A prototype that needed the retry succeeds with a warning that
+the qualifiers were dropped.
+
 ## v7.1.0 - 2026-11-18 — minor: Ghidra 12.2 and Java 25, decompiler symbols and equates, function resources, the decompilation tree, and fixes
 
 **220 tools** — 216 served by the GUI plugin, 201 by the headless server, 197 by

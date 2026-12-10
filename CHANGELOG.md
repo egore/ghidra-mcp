@@ -215,6 +215,12 @@ with whole-word `const` / `volatile` removed in any position (`const char *`, `c
 naming the unqualified type. A prototype that needed the retry succeeds with a warning that
 the qualifiers were dropped.
 
+### Fixed — incremental Gradle builds refresh extension metadata
+
+Incremental builds register the plugin and Ghidra versions as `processResources` inputs, so
+the extension manager no longer shows a stale compatibility version after the target Ghidra
+version changes.
+
 ## v7.1.0 - 2026-11-18 — minor: Ghidra 12.2 and Java 25, decompiler symbols and equates, function resources, the decompilation tree, and fixes
 
 **220 tools** — 216 served by the GUI plugin, 201 by the headless server, 197 by

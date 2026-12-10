@@ -131,6 +131,8 @@ test {
 // processResources — substitute version/build tokens
 // ---------------------------------------------------------------------------
 processResources {
+    inputs.property('pluginVersion', project.version.toString())
+    inputs.property('ghidraVersion', ghidraVersion ?: 'unknown')
     filteringCharset = 'UTF-8'
     filesMatching(['**/version.properties', 'extension.properties']) {
         filter { line ->

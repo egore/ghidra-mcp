@@ -133,6 +133,33 @@ def test_gradlew_reads_version_from_pom():
     )
 
 
+@pytest.mark.slow
+def test_gradlew_refreshes_extension_metadata_when_ghidra_version_changes(tmp_path):
+    """An incremental build must not retain the previous installation's version."""
+    ghidra = tmp_path / "ghidra" / "Ghidra"
+    ghidra.mkdir(parents=True)
+    properties = ghidra / "application.properties"
+    build_dir = tmp_path / "build"
+    init = tmp_path / "build-dir.init.gradle"
+    init.write_text(
+        "allprojects { layout.buildDirectory = file('"
+        + build_dir.as_posix() + "') }\n", encoding="utf-8"
+    )
+    for version in ("12.1.2", "12.2"):
+        properties.write_text(
+            f"application.version={version}\n", encoding="utf-8"
+        )
+        result = _run_gradlew(
+            "--init-script", str(init), "processResources",
+            f"-PGHIDRA_INSTALL_DIR={ghidra.parent}",
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        metadata = (build_dir / "resources/main/extension.properties").read_text(
+            encoding="utf-8"
+        )
+        assert f"version={version}" in metadata.splitlines()
+
+
 # ---------------------------------------------------------------------------
 # Offline: the docs must not name a Gradle task that does not exist.
 #

@@ -8,6 +8,55 @@ Complete version history for the Ghidra MCP Server project.
 
 Changes on `dev` after 7.1.0.
 
+### Added — atomic batches for editing tools, and `clear_data`
+
+- `rename_function` (`renames`) and `create_function` (`items`) gain batch modes;
+  a batch rolls back entirely when any item fails or is rejected by a naming gate.
+  Creating a function at an existing entry with a different name renames it
+  through `rename_function`'s naming-quality gate.
+- `rename_symbol` gains a `renames` batch mode and `kind=namespace|class`, which
+  renames the namespace symbol rather than a similarly named structure or function.
+  `create_label` gains `namespace` (created if missing) and `primary` (replaces
+  user-defined labels at the address) options, in single and bulk mode.
+- `apply_data_type` gains an `items` batch mode and an optional `label` created in
+  the same transaction; the existing type and eviction safeguards still apply.
+- Added `clear_data`, which undefines data without changing memory bytes and clears
+  the complete containing item when no size is given. `inspect_memory_content` now
+  reports the containing data item's type, size, label, value and offset.
+- `batch_set_comments` accepts generic `comments` of any of the five listing kinds
+  (`comment_type`), including null/empty clearing and the existing global
+  plate-comment checks.
+
+### Added — localized decompiler overrides
+
+- Added shared GUI/headless tools to read, set and remove explicit stack-depth
+  overrides, read/set per-call-site prototype overrides, and change only a
+  function's calling convention without rebuilding its prototype or discarding
+  custom storage.
+- `adjust_pointer_offset` applies Ghidra's relative-pointer typedef and component
+  offset to pointer locals or parameters, including implicit `this`, in GUI and
+  headless mode. Enables the decompiler's `ADJ()` form and preserves pointer width
+  and storage. Reports when an auto-parameter requires function-wide custom storage;
+  rejects conflicting typedefs rather than changing their other uses.
+
+### Fixed — `const` / `volatile` in prototypes and type names no longer fail the call
+
+`set_function_prototype` with `void __fastcall F(const char *s)` failed with
+`Can't resolve datatype: const char *`, because Ghidra's signature parser and data type
+lookup know nothing of C cv-qualifiers. When a prototype (or a type name passed to any tool
+that resolves one, e.g. `set_variable_type`) does not resolve as written, it is retried once
+with whole-word `const` / `volatile` removed in any position (`const char *`, `char const *`,
+`char * const`). Names that resolve as written are untouched, so a type literally named
+`Foo<char const *>` still matches exactly, and a genuinely unknown type still fails, now
+naming the unqualified type. A prototype that needed the retry succeeds with a warning that
+the qualifiers were dropped.
+
+### Fixed — incremental Gradle builds refresh extension metadata
+
+Incremental builds register the plugin and Ghidra versions as `processResources` inputs, so
+the extension manager no longer shows a stale compatibility version after the target Ghidra
+version changes.
+
 ### Changed — type editing preserves layouts and references
 
 - Type creators accept a category path; struct/union members retain comments,
@@ -413,30 +462,6 @@ Deploy now writes the plugin class and upgrades markers left by earlier deploys.
   Original contributions by @sagasm, credited as co-author on the squash commit;
   consolidation and regression fixes follow the maintainer review.
 
-### Added — localized decompiler overrides
-
-- Added shared GUI/headless tools to read, set and remove explicit stack-depth
-  overrides, read/set per-call-site prototype overrides, and change only a
-  function's calling convention without rebuilding its prototype or discarding
-  custom storage.
-- `adjust_pointer_offset` applies Ghidra's relative-pointer typedef and component
-  offset to pointer locals or parameters, including implicit `this`, in GUI and
-  headless mode. Enables the decompiler's `ADJ()` form and preserves pointer width
-  and storage. Reports when an auto-parameter requires function-wide custom storage;
-  rejects conflicting typedefs rather than changing their other uses.
-
-### Fixed — `const` / `volatile` in prototypes and type names no longer fail the call
-
-`set_function_prototype` with `void __fastcall F(const char *s)` failed with
-`Can't resolve datatype: const char *`, because Ghidra's signature parser and data type
-lookup know nothing of C cv-qualifiers. When a prototype (or a type name passed to any tool
-that resolves one, e.g. `set_variable_type`) does not resolve as written, it is retried once
-with whole-word `const` / `volatile` removed in any position (`const char *`, `char const *`,
-`char * const`). Names that resolve as written are untouched, so a type literally named
-`Foo<char const *>` still matches exactly, and a genuinely unknown type still fails, now
-naming the unqualified type. A prototype that needed the retry succeeds with a warning that
-the qualifiers were dropped.
-
 ### Fixed — integer and object-array parameters no longer bind lossily
 
 - `int` parameters reject fractional, out-of-range and missing required values
@@ -558,25 +583,6 @@ routed through the server's threading strategy, not filesystem-only.
   Read-only; it does not write Ghidra's Program Tree.
 - **`/find_type_users`** lists the functions whose decompilation references a data type,
   or one field of it.
-
-### Added — atomic batches for editing tools, and `clear_data`
-
-- `rename_function` (`renames`) and `create_function` (`items`) gain batch modes;
-  a batch rolls back entirely when any item fails or is rejected by a naming gate.
-  Creating a function at an existing entry with a different name renames it
-  through `rename_function`'s naming-quality gate.
-- `rename_symbol` gains a `renames` batch mode and `kind=namespace|class`, which
-  renames the namespace symbol rather than a similarly named structure or function.
-  `create_label` gains `namespace` (created if missing) and `primary` (replaces
-  user-defined labels at the address) options, in single and bulk mode.
-- `apply_data_type` gains an `items` batch mode and an optional `label` created in
-  the same transaction; the existing type and eviction safeguards still apply.
-- Added `clear_data`, which undefines data without changing memory bytes and clears
-  the complete containing item when no size is given. `inspect_memory_content` now
-  reports the containing data item's type, size, label, value and offset.
-- `batch_set_comments` accepts generic `comments` of any of the five listing kinds
-  (`comment_type`), including null/empty clearing and the existing global
-  plate-comment checks.
 
 ### Fixed — class and namespace rename resolution
 

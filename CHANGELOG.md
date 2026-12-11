@@ -208,6 +208,19 @@ nothing by design, and that still counts as connected.
   mcp 2.x migration above, the SDK itself no longer answers a cancelled request;
   the stdio test that pins this still passes unchanged.)
 
+### Fixed: `set_function_this_type` no longer splits a class across namespaces
+
+It looked the class up by bare name in the global namespace only. For a struct in
+`/ddd/image/Foo` whose class already lived at `ddd::image::Foo`, it created a second
+top-level `Foo` and moved the function there, so the class ended up in two namespaces.
+It now matches by full path: the namespace mirroring the struct's category, then the
+function's current namespace, then the only existing namespace of that name. Several
+equally good candidates are refused rather than guessed. `this_type` accepts
+`ns::Foo *` to choose (or create) the namespace explicitly, and the response names the
+namespace the function landed in. `list_class_members` reports `class_namespaces` and a
+`warning` when a class's members span more than one namespace, and accepts `ns::Foo`.
+
+
 ## v7.1.0 - 2026-11-18 — minor: Ghidra 12.2 and Java 25, decompiler symbols and equates, function resources, the decompilation tree, and fixes
 
 **220 tools** — 216 served by the GUI plugin, 201 by the headless server, 197 by

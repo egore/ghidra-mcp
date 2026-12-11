@@ -160,6 +160,29 @@ def test_gradlew_refreshes_extension_metadata_when_ghidra_version_changes(tmp_pa
         assert f"version={version}" in metadata.splitlines()
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("compiler, expected", [("25", 25), ("21", 21), (None, 25)])
+def test_gradlew_uses_installation_java_compiler(tmp_path, compiler, expected):
+    ghidra = tmp_path / "installation" / "Ghidra"
+    ghidra.mkdir(parents=True)
+    properties = "application.version=12.2\n"
+    if compiler is not None:
+        properties += f"application.java.compiler={compiler}\n"
+    (ghidra / "application.properties").write_text(properties)
+    init_script = tmp_path / "toolchain.gradle"
+    init_script.write_text(
+        "allprojects { afterEvaluate { "
+        "println 'Selected compiler: ' + tasks.compileJava.options.release.get()"
+        " } }\n"
+    )
+    result = _run_gradlew(
+        "help", "--init-script", str(init_script),
+        f"-PGHIDRA_INSTALL_DIR={ghidra.parent}",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Selected compiler: {expected}" in result.stdout
+
+
 # ---------------------------------------------------------------------------
 # Offline: the docs must not name a Gradle task that does not exist.
 #

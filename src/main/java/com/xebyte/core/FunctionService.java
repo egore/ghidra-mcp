@@ -1559,14 +1559,15 @@ Map<String, Object> out = new LinkedHashMap<>();
      * functions so decompilation shows {@code this->field} with the correct struct/class type.
      */
     @McpTool(path = "/set_function_this_type", method = "POST",
-            description = "Type the implicit 'this' of a __thiscall/__fastcall member function by associating the function with its class. Ghidra's auto-'this' (ECX on x86) is an immutable auto-parameter; with auto-storage it derives its type from the function's parent Class namespace, matched by name to a same-named structure. This tool finds/creates a class namespace for the struct and moves the function into it (no custom storage). Pass 'MyClass *' or 'MyClass'; the structure MyClass must already exist (create_struct). On programs with multiple address spaces, prefix function_address with the space name (mem:1000).",
+            description = "Type the implicit 'this' of a __thiscall/__fastcall member function by associating the function with its class. Ghidra's auto-'this' (ECX on x86) is an immutable auto-parameter; with auto-storage it derives its type from the function's parent Class namespace, matched by name to a same-named structure. This tool finds/creates a class namespace for the struct and moves the function into it (no custom storage). The namespace is matched by full path, preferring the one that mirrors the struct's category (struct /ddd/image/Foo -> ddd::image::Foo), so an existing nested class is reused instead of a second top-level one being created; the response names the namespace the function ended up in. Pass 'MyClass *' or 'MyClass'; the structure MyClass must already exist (create_struct). Pass 'ns::MyClass *' to choose the namespace explicitly (created if missing), which is also required when several namespaces share the name and none mirrors the category. On programs with multiple address spaces, prefix function_address with the space name (mem:1000).",
             category = "function", access = ToolAccess.WRITE)
     public Response setFunctionThisType(
             @Param(value = "function_address", aliases = {"address", "name", "function_name", "function"},
                    paramType = Param.FUNCTION_REF, source = ParamSource.BODY,
                    description = "Function name or any address within the function (0x<hex> or <space>:<hex>).") Function func,
             @Param(value = "this_type", source = ParamSource.BODY, aliases = {"thisType"},
-                   description = "Class type for this, e.g. 'MyWidget *' or 'MyWidget'. The base struct name becomes the function's class.") String thisType,
+                   description = "Class type for this, e.g. 'MyWidget *' or 'MyWidget'. The base struct name becomes the function's class. "
+                               + "Use 'ns::MyWidget *' to name the class's namespace explicitly.") String thisType,
             @Param(value = "program", defaultValue = "") Program program) {
 
         if (func == null) {
@@ -1585,6 +1586,16 @@ Map<String, Object> out = new LinkedHashMap<>();
                 // associated by name with a same-named struct.
                 DataTypeManager dtm = program.getDataTypeManager();
                 DataType pointerType = resolveThisPointerType(dtm, thisType);
+                String explicitClassPath = null;
+                if (!(pointerType instanceof Pointer)) {
+                    // 'ns::Class *' is not a data type name; treat the prefix as the class's
+                    // namespace and resolve the struct by its simple name.
+                    String[] qualified = splitQualifiedThisType(thisType);
+                    if (qualified != null) {
+                        explicitClassPath = qualified[0];
+                        pointerType = resolveThisPointerType(dtm, qualified[1]);
+                    }
+                }
                 if (!(pointerType instanceof Pointer)) {
                     throw new Refusal("Could not resolve this_type '" + thisType
                             + "' to a pointer. Create the structure first with create_struct, then retry.");
@@ -1596,6 +1607,10 @@ Map<String, Object> out = new LinkedHashMap<>();
                             + "' is not a structure. Ghidra derives the 'this' type from a same-named struct.");
                 }
                 String className = base.getName();
+                if (explicitClassPath != null && !explicitClassPath.endsWith("::" + className)) {
+                    throw new Refusal("this_type '" + thisType + "' must end in the struct's name '"
+                            + className + "'.");
+                }
 
                 // The member function must already have an implicit 'this'; that only exists for a
                 // hasThis convention (__thiscall/__fastcall). Bail out before mutating anything so
@@ -1619,21 +1634,14 @@ Map<String, Object> out = new LinkedHashMap<>();
                 // place the function in a GhidraClass named after the struct rather than retyping
                 // 'this' directly. This is the same model as the decompiler's "Auto Fill in Class
                 // Structure" / re-parenting via the Symbol Tree — no custom storage required.
-                SymbolTable st = program.getSymbolTable();
-                Namespace global = program.getGlobalNamespace();
-                GhidraClass classNs;
-                Namespace existing = st.getNamespace(className, global);
-                if (existing == null) {
-                    classNs = st.createClass(global, className, SourceType.USER_DEFINED);
-                } else if (existing instanceof GhidraClass) {
-                    classNs = (GhidraClass) existing;
-                } else {
-                    classNs = st.convertNamespaceToClass(existing);
-                }
+                // The class must be looked up by its full namespace path, not just by name at the
+                // top level: a struct in /ddd/image/Foo belongs to ddd::image::Foo, and a second,
+                // top-level 'Foo' would split the class in two.
+                ClassPlacement placement = resolveClassNamespace(program, func, className,
+                        base.getCategoryPath().getPath(), explicitClassPath);
+                GhidraClass classNs = placement.classNs;
 
-                Namespace currentNs = func.getParentNamespace();
-                boolean alreadyInClass = currentNs instanceof GhidraClass
-                        && className.equals(currentNs.getName());
+                boolean alreadyInClass = classNs.equals(func.getParentNamespace());
                 if (!alreadyInClass) {
                     func.getSymbol().setNamespace(classNs);
                 }
@@ -1643,9 +1651,10 @@ Map<String, Object> out = new LinkedHashMap<>();
                 DataType resolvedThis = thisParam != null ? thisParam.getDataType() : pointerType;
                 String resolvedName = resolvedThis != null ? resolvedThis.getDisplayName() : (className + " *");
                 return (alreadyInClass ? "Confirmed " : "Moved ") + func.getName()
-                        + (alreadyInClass ? " in class " : " into class ") + className
+                        + (alreadyInClass ? " in class " : " into class ") + classNs.getName(true)
                         + "; 'this' types as " + resolvedName
-                        + " (auto-storage). Call force_decompile, or get_functions with fields=decompiled_code, to refresh output.";
+                        + " (auto-storage)." + placement.note
+                        + " Call force_decompile, or get_functions with fields=decompiled_code, to refresh output.";
             });
             return Response.success(text);
         } catch (Refusal r) {
@@ -1669,6 +1678,158 @@ Map<String, Object> out = new LinkedHashMap<>();
             }
         }
         return null;
+    }
+
+    /** The class namespace chosen for a function, plus a note explaining a non-obvious choice. */
+    static final class ClassPlacement {
+        final GhidraClass classNs;
+        final String note;
+
+        ClassPlacement(GhidraClass classNs, String note) {
+            this.classNs = classNs;
+            this.note = note;
+        }
+    }
+
+    /**
+     * Pick (creating if needed) the class namespace a member function should live in.
+     *
+     * <p>Order: an explicit {@code ns::Class} from the caller; the namespace mirroring the
+     * struct's category path; the function's current namespace if it is already named after the
+     * class; the only existing namespace with that name. With no match a top-level class is
+     * created. Several candidates and no way to choose between them is refused, because guessing
+     * is how one class ends up split across two namespaces.
+     */
+    static ClassPlacement resolveClassNamespace(Program program, Function func, String className,
+            String structCategoryPath, String explicitClassPath) throws Exception {
+        SymbolTable st = program.getSymbolTable();
+        Namespace global = program.getGlobalNamespace();
+
+        if (explicitClassPath != null && !explicitClassPath.isEmpty()) {
+            return new ClassPlacement(
+                    asClass(st, findOrCreateNamespacePath(st, global, explicitClassPath)), "");
+        }
+
+        List<Namespace> candidates = findNamespacesNamed(st, className);
+        String preferred = categoryQualifiedName(structCategoryPath, className);
+        for (Namespace ns : candidates) {
+            if (preferred.equals(ns.getName(true))) {
+                return new ClassPlacement(asClass(st, ns), "");
+            }
+        }
+
+        Namespace current = func.getParentNamespace();
+        if (current != null && !current.isGlobal() && className.equals(current.getName())) {
+            return new ClassPlacement(asClass(st, current), "");
+        }
+
+        if (candidates.size() == 1) {
+            Namespace only = candidates.get(0);
+            return new ClassPlacement(asClass(st, only), " '" + only.getName(true)
+                    + "' is the only namespace named '" + className + "' and does not match the struct's"
+                    + " category (" + structCategoryPath + "); pass this_type as 'ns::" + className
+                    + " *' to choose a different one.");
+        }
+        if (candidates.isEmpty()) {
+            return new ClassPlacement(
+                    st.createClass(global, className, SourceType.USER_DEFINED),
+                    " No namespace named '" + className + "' existed, so a top-level class was created;"
+                            + " pass this_type as 'ns::" + className + " *' to place it in a namespace.");
+        }
+        StringBuilder names = new StringBuilder();
+        for (Namespace ns : candidates) {
+            if (names.length() > 0) names.append(", ");
+            names.append(ns.getName(true));
+        }
+        throw new Refusal("Several namespaces are named '" + className + "' (" + names
+                + ") and none matches the struct's category '" + structCategoryPath
+                + "'. Pass this_type as the fully qualified class, e.g. '" + candidates.get(0).getName(true)
+                + " *'.");
+    }
+
+    /** All class or plain namespaces named {@code name}, wherever they sit (the global namespace excluded). */
+    static List<Namespace> findNamespacesNamed(SymbolTable st, String name) {
+        List<Namespace> found = new ArrayList<>();
+        SymbolIterator it = st.getSymbols(name);
+        while (it.hasNext()) {
+            Symbol symbol = it.next();
+            SymbolType type = symbol.getSymbolType();
+            if ((type == SymbolType.CLASS || type == SymbolType.NAMESPACE)
+                    && symbol.getObject() instanceof Namespace ns && !ns.isGlobal()) {
+                found.add(ns);
+            }
+        }
+        return found;
+    }
+
+    /** {@code "/ddd/image"} + {@code "Foo"} becomes {@code "ddd::image::Foo"}; the root category gives {@code "Foo"}. */
+    static String categoryQualifiedName(String categoryPath, String className) {
+        StringBuilder sb = new StringBuilder();
+        if (categoryPath != null) {
+            for (String segment : categoryPath.split("/")) {
+                if (!segment.isEmpty()) {
+                    sb.append(segment).append("::");
+                }
+            }
+        }
+        return sb.append(className).toString();
+    }
+
+    /**
+     * Split {@code "ns::Class *"} into {@code {"ns::Class", "Class *"}}. Only a {@code ::} outside
+     * template arguments counts, so {@code "ImageTmpl<a::B>"} is left alone. Returns null when
+     * there is no namespace qualifier.
+     */
+    static String[] splitQualifiedThisType(String thisType) {
+        if (thisType == null) {
+            return null;
+        }
+        String text = thisType.trim();
+        int star = text.indexOf('*');
+        String core = (star < 0 ? text : text.substring(0, star)).trim();
+        String suffix = star < 0 ? "" : " " + text.substring(star).trim();
+
+        int depth = 0;
+        int lastSeparator = -1;
+        for (int i = 0; i < core.length() - 1; i++) {
+            char c = core.charAt(i);
+            if (c == '<') {
+                depth++;
+            } else if (c == '>') {
+                depth--;
+            } else if (depth == 0 && c == ':' && core.charAt(i + 1) == ':') {
+                lastSeparator = i;
+                i++;
+            }
+        }
+        if (lastSeparator <= 0 || lastSeparator + 2 >= core.length()) {
+            return null;
+        }
+        return new String[] {core, core.substring(lastSeparator + 2).trim() + suffix};
+    }
+
+    private static Namespace findOrCreateNamespacePath(SymbolTable st, Namespace root, String path)
+            throws Exception {
+        String[] segments = path.split("::");
+        Namespace current = root;
+        for (int i = 0; i < segments.length; i++) {
+            String segment = segments[i].trim();
+            if (segment.isEmpty()) {
+                throw new Refusal("Empty segment in namespace path '" + path + "'");
+            }
+            Namespace next = st.getNamespace(segment, current);
+            if (next == null) {
+                next = (i == segments.length - 1)
+                        ? st.createClass(current, segment, SourceType.USER_DEFINED)
+                        : st.createNameSpace(current, segment, SourceType.USER_DEFINED);
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    private static GhidraClass asClass(SymbolTable st, Namespace ns) throws Exception {
+        return ns instanceof GhidraClass ? (GhidraClass) ns : st.convertNamespaceToClass(ns);
     }
 
     /**
@@ -2116,7 +2277,8 @@ Map<String, Object> out = new LinkedHashMap<>();
             category = "function", access = ToolAccess.READ_ONLY)
     public Response listClassMembers(
             @Param(value = "class_name",
-                   description = "Class / struct name, e.g. 'CWindow'.") String className,
+                   description = "Class / struct name, e.g. 'CWindow'. A bare name matches the class in any namespace; "
+                               + "'ns::CWindow' restricts to one.") String className,
             @Param(value = "offset", defaultValue = "0",
                    description = "Number of members to skip before this page starts; 0 begins at the "
                                + "first. Negative values are clamped to 0.") int offset,
@@ -2130,17 +2292,28 @@ Map<String, Object> out = new LinkedHashMap<>();
         try {
             return threadingStrategy.executeRead(() -> {
                 SymbolTable st = program.getSymbolTable();
-                Namespace global = program.getGlobalNamespace();
-                Namespace classNs = st.getNamespace(cls, global);
-                boolean isGhidraClass = classNs instanceof GhidraClass;
+                // 'ns::Class' selects one namespace; a bare name matches any namespace so a class
+                // split across two of them is visible instead of hidden.
+                final boolean qualified = cls.contains("::");
+                final String simpleName = qualified ? cls.substring(cls.lastIndexOf("::") + 2) : cls;
+                boolean isGhidraClass = false;
+                for (Namespace ns : findNamespacesNamed(st, simpleName)) {
+                    if (ns instanceof GhidraClass && (!qualified || cls.equals(ns.getName(true)))) {
+                        isGhidraClass = true;
+                    }
+                }
 
+                Set<String> memberNamespaces = new LinkedHashSet<>();
                 List<Map<String, Object>> members = new ArrayList<>();
                 for (Function func : program.getFunctionManager().getFunctions(true)) {
                     // (1) namespace membership: function lives under a non-global namespace
                     //     named after the class (GhidraClass or plain namespace).
                     Namespace parent = func.getParentNamespace();
                     boolean byNamespace = parent != null && !parent.isGlobal()
-                            && cls.equals(parent.getName());
+                            && (qualified ? cls.equals(parent.getName(true)) : cls.equals(parent.getName()));
+                    if (byNamespace) {
+                        memberNamespaces.add(parent.getName(true));
+                    }
 
                     // (2) this-type membership: the implicit 'this' points at the class struct.
                     boolean byThis = false;
@@ -2150,7 +2323,7 @@ Map<String, Object> out = new LinkedHashMap<>();
                         DataType dt = thisParam.getDataType();
                         if (dt instanceof Pointer) {
                             DataType base = ((Pointer) dt).getDataType();
-                            if (base != null && cls.equals(base.getName())) {
+                            if (base != null && simpleName.equals(base.getName())) {
                                 byThis = true;
                                 thisTypeName = dt.getDisplayName();
                             }
@@ -2171,6 +2344,12 @@ Map<String, Object> out = new LinkedHashMap<>();
                 Map<String, Object> extras = new LinkedHashMap<>();
                 extras.put("class_name", cls);
                 extras.put("class_namespace_exists", isGhidraClass);
+                extras.put("class_namespaces", new ArrayList<>(memberNamespaces));
+                if (memberNamespaces.size() > 1) {
+                    extras.put("warning", "Members live in " + memberNamespaces.size() + " different namespaces "
+                            + memberNamespaces + " - one class is split. Re-run set_function_this_type with "
+                            + "this_type 'ns::" + simpleName + " *' on the stray ones.");
+                }
                 if (members.isEmpty()) {
                     extras.put("note", "No members found. A function matches if it is in the '" + cls
                             + "' namespace or its 'this' parameter types as '" + cls + " *'. Create the "

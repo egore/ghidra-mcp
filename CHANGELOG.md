@@ -203,6 +203,17 @@ nothing by design, and that still counts as connected.
   mcp 2.x migration above, the SDK itself no longer answers a cancelled request;
   the stdio test that pins this still passes unchanged.)
 
+### Added — `split_variable` and `get_variable_instances`
+
+- `split_variable` and `get_variable_instances` add the decompiler's "Split Out As New
+  Variable". When the decompiler reuses one name for unrelated values (several merge groups of
+  one variable), `get_variable_instances` lists each group with the instructions that define
+  and use it, and `split_variable` gives the chosen group its own named, type-locked variable,
+  addressed by `instruction_address` and/or `merge_group`. Ghidra's in-memory split alone does
+  not persist, so every split is re-decompiled inside the same transaction and refused (and
+  rolled back) unless the stored variable still covers exactly the values captured from the
+  unsplit decompile. Both tools are in GUI and headless mode.
+
 ### Fixed — `const` / `volatile` in prototypes and type names no longer fail the call
 
 `set_function_prototype` with `void __fastcall F(const char *s)` failed with

@@ -33,6 +33,14 @@ Changes on `dev` after 7.1.0.
   overrides, read/set per-call-site prototype overrides, and change only a
   function's calling convention without rebuilding its prototype or discarding
   custom storage.
+- `split_variable` and `get_variable_instances` add the decompiler's "Split Out As New
+  Variable". When the decompiler reuses one name for unrelated values (several merge groups of
+  one variable), `get_variable_instances` lists each group with the instructions that define
+  and use it, and `split_variable` gives the chosen group its own named, type-locked variable,
+  addressed by `instruction_address` and/or `merge_group`. Ghidra's in-memory split alone does
+  not persist, so every split is re-decompiled inside the same transaction and refused (and
+  rolled back) unless the stored variable still covers exactly the values captured from the
+  unsplit decompile. Both tools are in GUI and headless mode.
 - `adjust_pointer_offset` applies Ghidra's relative-pointer typedef and component
   offset to pointer locals or parameters, including implicit `this`, in GUI and
   headless mode. Enables the decompiler's `ADJ()` form and preserves pointer width

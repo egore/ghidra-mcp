@@ -121,6 +121,8 @@ ENDPOINT_TIER: dict[str, InvalidationTier] = {
     "/rename_symbol": InvalidationTier.CALLERS,
     "/create_label": InvalidationTier.CALLERS,
     "/delete_label": InvalidationTier.CALLERS,
+    # Only an empty namespace can be deleted, so no function resource changes.
+    "/delete_namespace": InvalidationTier.NONE,
     "/set_function_prototype": InvalidationTier.CALLERS,
     # Renames and re-types the function, so the widest tier of the steps it composes.
     "/apply_documentation": InvalidationTier.CALLERS,

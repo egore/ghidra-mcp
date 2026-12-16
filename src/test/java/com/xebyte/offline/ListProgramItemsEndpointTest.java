@@ -150,6 +150,7 @@ public class ListProgramItemsEndpointTest extends TestCase {
         SymbolIterator symbols = mock(SymbolIterator.class);
         when(symbols.iterator()).thenReturn(Collections.emptyIterator());
         when(symbolTable.getAllSymbols(true)).thenReturn(symbols);
+        when(symbolTable.getSymbolIterator("*", true)).thenReturn(symbols);
         when(symbolTable.getExternalSymbols()).thenReturn(symbols);
         when(program.getSymbolTable()).thenReturn(symbolTable);
         FunctionManager functionManager = mock(FunctionManager.class);

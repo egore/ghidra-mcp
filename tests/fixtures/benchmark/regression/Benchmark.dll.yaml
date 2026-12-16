@@ -173,8 +173,8 @@ endpoint_smoke:
   - endpoint: "/list_program_items"
     params: { kind: namespaces }
     assert:
-      type: "lines"
-      min_lines: 1
+      type: "json"
+      contains_keys: ["kind", "items", "total"]
 
   - endpoint: "/list_program_items"
     params: { kind: data_items }

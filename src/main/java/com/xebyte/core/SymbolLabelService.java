@@ -98,7 +98,7 @@ public class SymbolLabelService {
     }
 
     @McpTool(path = "/rename_symbol", method = "POST",
-             description = "Rename a symbol of any kind. kind=auto (default): an address target routes to rename-or-create-label (handles data/label/any symbol at the address); a name target routes to a global. Force with kind=data|global|label|external. For kind=label pass old_name (the current label). Replaces rename_data / rename_global_variable / rename_label / rename_or_label / rename_external_location.",
+             description = "Rename a symbol of any kind. kind=auto (default): an address target routes to rename-or-create-label (handles data/label/any symbol at the address); a name target routes to a global, or to a namespace/class when the name is one. Force with kind=data|global|label|external|namespace|class. For kind=label pass old_name (the current label). Namespace/class: target is the current (qualified, e.g. Outer::Inner) name and new_name a bare name without '::'; the rename keeps the parent and cannot move the namespace. Delete an empty namespace with delete_namespace. Replaces rename_data / rename_global_variable / rename_label / rename_or_label / rename_external_location.",
              category = "symbol", access = ToolAccess.WRITE)
     public Response renameSymbol(
             @Param(value = "target", source = ParamSource.BODY, defaultValue = "",
@@ -152,8 +152,9 @@ public class SymbolLabelService {
                         : renameLabel(target, oldName, newName, program);
             default: { // auto: address -> rename-or-create-label; name -> global variable
                 Address addr = ServiceUtils.parseAddress(program, target);
-                return (addr != null)
-                        ? renameOrLabel(target, newName, program, null)
+                if (addr != null) return renameOrLabel(target, newName, program, null);
+                return namesNamespace(program, target)
+                        ? renameNamespaceSymbol(target, newName, program)
                         : renameGlobalVariable(target, newName, program, null);
             }
         }
@@ -165,35 +166,128 @@ public class SymbolLabelService {
 
     private Response renameNamespaceSymbol(String oldName, String newName, Program program) {
         if (oldName == null || oldName.isBlank() || newName == null || newName.isBlank()) return Response.err("Old and new namespace names are required");
+        if (newName.contains("::")) {
+            return Response.err("new_name must be a bare name without '::'. Renaming keeps the namespace under its "
+                    + "current parent; it cannot move it. To rename Outer::Inner pass new_name=\"Renamed\" "
+                    + "(result: Outer::Renamed).");
+        }
         try {
             return threadingStrategy.executeWrite(program, "Rename namespace", () -> {
-                Symbol found = null;
-                SymbolTable table = program.getSymbolTable();
-                Namespace direct = table.getNamespace(oldName, program.getGlobalNamespace());
-                if (direct != null && !direct.isGlobal()) found = direct.getSymbol();
-                if (oldName.contains("::")) {
-                    Namespace current = program.getGlobalNamespace();
-                    for (String part : oldName.split("::")) {
-                        current = program.getSymbolTable().getNamespace(part, current);
-                        if (current == null) break;
-                    }
-                    if (current != null) found = current.getSymbol();
+                Symbol found = findNamespaceSymbol(program, oldName);
+                String before = found.getName(true);
+                if (newName.equals(found.getName())) {
+                    return Response.success("Namespace '" + before + "' is already named '" + newName + "' (no-op)");
                 }
-                for (Symbol symbol : table.getAllSymbols(true)) {
-                    found = matchNamespaceSymbol(found, symbol, oldName);
-                    // Address-ordered iteration can omit addressless class/namespace symbols;
-                    // members still expose them through their parent namespace chain.
-                    Namespace parent = symbol.getParentNamespace();
-                    while (parent != null && !parent.isGlobal()) {
-                        found = matchNamespaceSymbol(found, parent.getSymbol(), oldName);
-                        parent = parent.getParentNamespace();
-                    }
-                }
-                if (found == null) throw new IllegalArgumentException("Namespace/class not found: " + oldName);
                 found.setName(newName, SourceType.USER_DEFINED);
-                return Response.success("Renamed namespace to " + found.getName(true));
+                return Response.success("Renamed namespace '" + before + "' to '" + found.getName(true) + "'");
             });
-        } catch (Exception e) { return Response.err(e.getMessage()); }
+        } catch (Exception e) { return Response.err(ServiceUtils.failureMessage(e)); }
+    }
+
+    /**
+     * The namespace or class symbol {@code name} refers to. A qualified name ({@code A::B}) is
+     * resolved path-wise; a bare name must be unique program-wide. Empty namespaces are found
+     * too: Ghidra's address-ordered symbol iterators never yield them.
+     *
+     * @throws IllegalArgumentException when nothing matches, the name is ambiguous, or it names
+     *         something that is not a namespace or class (an external library, a function)
+     */
+    private static Symbol findNamespaceSymbol(Program program, String name) {
+        Symbol found = null;
+        SymbolTable table = program.getSymbolTable();
+        Namespace direct = table.getNamespace(name, program.getGlobalNamespace());
+        if (direct != null && !direct.isGlobal()) found = direct.getSymbol();
+        String[] parts = name.split("::");
+        if (name.contains("::")) {
+            Namespace current = program.getGlobalNamespace();
+            for (String part : parts) {
+                current = table.getNamespace(part, current);
+                if (current == null) break;
+            }
+            if (current != null) found = current.getSymbol();
+        }
+        SymbolIterator named = table.getSymbolIterator(parts[parts.length - 1], true);
+        while (named != null && named.hasNext()) {
+            found = matchNamespaceSymbol(found, named.next(), name);
+        }
+        for (Symbol symbol : table.getAllSymbols(true)) {
+            found = matchNamespaceSymbol(found, symbol, name);
+            // Address-ordered iteration can omit addressless class/namespace symbols;
+            // members still expose them through their parent namespace chain.
+            Namespace parent = symbol.getParentNamespace();
+            while (parent != null && !parent.isGlobal()) {
+                found = matchNamespaceSymbol(found, parent.getSymbol(), name);
+                parent = parent.getParentNamespace();
+            }
+        }
+        if (found == null) {
+            throw new IllegalArgumentException("Namespace/class not found: " + name
+                    + ". Use the qualified name as listed by list_program_items(kind=namespaces), e.g. Outer::Inner.");
+        }
+        SymbolType type = found.getSymbolType();
+        if (type != SymbolType.NAMESPACE && type != SymbolType.CLASS) {
+            throw new IllegalArgumentException("'" + name + "' is a " + type + ", not a namespace or class");
+        }
+        return found;
+    }
+
+    /** True when a name-only {@code rename_symbol} target is a namespace or class rather than a global. */
+    private static boolean namesNamespace(Program program, String name) {
+        if (name == null || name.isBlank()) return false;
+        Symbol global = ServiceUtils.findGlobalSymbol(program, name);
+        if (global != null) {
+            return global.getSymbolType() == SymbolType.NAMESPACE || global.getSymbolType() == SymbolType.CLASS;
+        }
+        if (!name.contains("::")) return false;
+        try {
+            findNamespaceSymbol(program, name);
+            return true;
+        } catch (IllegalArgumentException notANamespace) {
+            return false;
+        }
+    }
+
+    @McpTool(path = "/delete_namespace", method = "POST",
+             description = "Delete an EMPTY namespace or class, or many in one call (names=[{name}, ...], atomic; list a "
+                         + "child before its parent). Refuses a namespace that still holds any symbol, function or "
+                         + "child namespace: Ghidra would delete that content with it, so move or delete it first. "
+                         + "Find empty ones with list_program_items(kind=namespaces) (items with empty=true). Use the "
+                         + "qualified name (Outer::Inner) when a bare name is shared by several namespaces.",
+             category = "symbol", access = ToolAccess.DESTRUCTIVE)
+    public Response deleteNamespace(
+            @Param(value = "name", source = ParamSource.BODY, defaultValue = "",
+                   description = "Single mode: qualified namespace/class name, e.g. Outer::Inner. Omit when using names[].") String name,
+            @Param(value = "names", source = ParamSource.BODY, defaultValue = "[]",
+                   description = "Bulk mode: array of {name} objects. When non-empty, name is ignored.") List<Map<String, String>> names,
+            @Param(value = "program", defaultValue = "") Program program) {
+        if (names != null && !names.isEmpty()) {
+            return BatchOperations.run(program, threadingStrategy, "Delete namespaces", names,
+                item -> deleteNamespace(item.get("name"), List.of(), program));
+        }
+        if (name == null || name.isBlank()) {
+            return Response.err("Namespace name is required (or pass names[] for bulk)");
+        }
+        try {
+            return threadingStrategy.executeWrite(program, "Delete namespace", () -> {
+                Symbol symbol = findNamespaceSymbol(program, name.trim());
+                String qualified = symbol.getName(true);
+                List<String> contents = new ArrayList<>();
+                int total = 0;
+                for (Symbol child : program.getSymbolTable().getChildren(symbol)) {
+                    total++;
+                    if (contents.size() < 5) contents.add(child.getName() + " (" + child.getSymbolType() + ")");
+                }
+                if (total > 0) {
+                    throw new Refusal("Namespace '" + qualified + "' is not empty: it holds " + total
+                            + " symbol(s), e.g. " + String.join(", ", contents) + ". Deleting it would delete them too. "
+                            + "Delete or move its contents first.");
+                }
+                if (!symbol.delete()) {
+                    throw new IllegalStateException("Ghidra refused to delete namespace '" + qualified + "'");
+                }
+                return Response.success("Deleted empty namespace '" + qualified + "'");
+            });
+        } catch (Exception e) { return ServiceUtils.fail(e); }
     }
 
     private static Symbol matchNamespaceSymbol(Symbol found, Symbol candidate, String name) {
@@ -790,6 +884,11 @@ public class SymbolLabelService {
         // naming rules. Look up the symbol's existing data type for the
         // Hungarian-vs-type check.
         Symbol existingSymbol = ServiceUtils.findGlobalSymbol(program, oldName);
+        if (existingSymbol != null && (existingSymbol.getSymbolType() == SymbolType.NAMESPACE
+                || existingSymbol.getSymbolType() == SymbolType.CLASS)) {
+            return Response.err("'" + oldName + "' is a namespace/class, not a global variable. "
+                    + "Use rename_symbol with kind=\"namespace\".");
+        }
         String existingTypeName = null;
         if (existingSymbol != null) {
             Address sa = existingSymbol.getAddress();

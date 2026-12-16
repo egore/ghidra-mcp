@@ -3,7 +3,6 @@ package com.xebyte.core;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressIterator;
 import ghidra.program.model.address.AddressSet;
-import ghidra.program.model.address.GlobalNamespace;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.mem.MemoryBlock;
@@ -44,7 +43,9 @@ public class ListingService {
             + "Replaces list_classes, list_methods, list_namespaces, list_imports, "
             + "list_exports, list_segments, list_data_items, list_external_locations and list_equates — "
             + "one envelope ({kind, items, count, total, limit, offset}), item shape varies "
-            + "by kind: classes|methods|namespaces → string names; imports|exports → "
+            + "by kind: methods → string names; classes → the bare names of namespaces holding symbols (use "
+            + "namespaces for exact ones); namespaces → {name (qualified, e.g. Outer::Inner), "
+            + "type (namespace|class), empty (holds nothing; safe for delete_namespace)}; imports|exports → "
             + "{address, name}; segments → {name, start, end, size, readable, writable, "
             + "executable, initialized}; data_items → {address, block, label, size, type}; "
             + "external_locations → {name, library, address, original_imported_name?}; "
@@ -91,7 +92,7 @@ public class ListingService {
         List<?> all = switch (normalized) {
             case "classes" -> collectClassNames(program);
             case "methods" -> collectMethodNames(program);
-            case "namespaces" -> collectNamespaceNames(program);
+            case "namespaces" -> collectNamespaces(program);
             case "imports" -> collectImports(program);
             case "exports" -> collectExports(program);
             case "segments" -> collectSegments(program);
@@ -181,17 +182,27 @@ public class ListingService {
         return exports;
     }
 
-    private List<String> collectNamespaceNames(Program program) {
-        Set<String> namespaces = new HashSet<>();
-        for (Symbol symbol : program.getSymbolTable().getAllSymbols(true)) {
-            Namespace ns = symbol.getParentNamespace();
-            if (ns != null && !(ns instanceof GlobalNamespace)) {
-                namespaces.add(ns.getName());
+    /**
+     * Every namespace and class, empty ones included. Ghidra's address-ordered iterators never
+     * yield addressless namespace symbols, so this walks the name index instead. Names are fully
+     * qualified because a bare name can be shared by several namespaces.
+     */
+    private List<Map<String, Object>> collectNamespaces(Program program) {
+        SymbolTable table = program.getSymbolTable();
+        List<Map<String, Object>> namespaces = new ArrayList<>();
+        for (Symbol symbol : table.getSymbolIterator("*", true)) {
+            SymbolType type = symbol.getSymbolType();
+            if (type != SymbolType.NAMESPACE && type != SymbolType.CLASS) {
+                continue;
             }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("name", symbol.getName(true));
+            entry.put("type", type == SymbolType.CLASS ? "class" : "namespace");
+            entry.put("empty", !table.getChildren(symbol).hasNext());
+            namespaces.add(entry);
         }
-        List<String> sorted = new ArrayList<>(namespaces);
-        Collections.sort(sorted);
-        return sorted;
+        namespaces.sort(Comparator.comparing(entry -> (String) entry.get("name")));
+        return namespaces;
     }
 
     private List<Map<String, Object>> collectDataItems(Program program) {

@@ -1,7 +1,7 @@
 {
   "version": "7.2.0",
   "description": "GhidraMCP REST API Endpoint Specification",
-  "total_endpoints": 230,
+  "total_endpoints": 231,
   "categories": {
     "analysis": "Completeness analysis, control flow, similarity, memory inspection",
     "comment": "Plate, decompiler, disassembly and repeatable comments",
@@ -1292,6 +1292,21 @@
         "headless"
       ],
       "description": "Delete label at address"
+    },
+    {
+      "path": "/delete_namespace",
+      "method": "POST",
+      "category": "symbol",
+      "params": [
+        "name",
+        "names",
+        "program"
+      ],
+      "servers": [
+        "gui",
+        "headless"
+      ],
+      "description": "Delete an empty namespace or class (or many via names[])"
     },
     {
       "path": "/delete_project",

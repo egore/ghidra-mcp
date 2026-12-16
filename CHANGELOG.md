@@ -4,6 +4,32 @@ Complete version history for the Ghidra MCP Server project.
 
 ---
 
+## Unreleased
+
+### Fixed — namespace listing, rename and removal were unreliable for agents
+
+- `list_program_items(kind=namespaces)` listed only namespaces that held a symbol,
+  by bare name, so empty namespaces were invisible and two `Inner`s under different
+  parents collapsed into one. Items are now `{name, type, empty}` with the fully
+  qualified name (`Outer::Inner`), `type` of `namespace` or `class`, and `empty` set
+  when nothing lives in it. External libraries are not listed. `kind=classes`
+  is unchanged.
+- `rename_symbol` with a namespace name and the default `kind=auto` was treated as a
+  global variable, so the result was a global-naming-rule rejection or "Global variable
+  not found". It now routes to the namespace/class rename, and `kind=global` on a
+  namespace says to use `kind=namespace`.
+- `rename_symbol(kind=namespace|class)` rejects a `new_name` containing `::`; Ghidra
+  accepted it and created a namespace literally named `A::B`. Empty nested namespaces
+  are now found by bare name, naming a function or library reports what it is, and
+  renaming to the current name is a no-op success.
+
+### Added — `delete_namespace`
+
+- Deletes an empty namespace or class, or several in one atomic call (`names`). There
+  was no way to remove one before. It refuses any namespace that still holds a symbol,
+  function or child namespace and names what is inside, because Ghidra's own delete
+  removes the contents with it (a function inside was silently destroyed).
+
 ## v7.2.0 - 2026-12-14 — minor: localized decompiler overrides, atomic bulk editing, and the mcp 2.x SDK
 
 ### Added — localized decompiler overrides (#712)

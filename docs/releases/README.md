@@ -11,8 +11,8 @@ For the release preparation runbook, see
 
 ### v7.2.0 (Latest) — localized decompiler overrides, atomic bulk editing, the mcp 2.x SDK
 
-The catalog stands at **230 tools** — 226 served by the GUI plugin, 211 by the headless
-server, 207 by both. **Requires Ghidra 12.2 and Java 25**, as 7.1.0 did. Alongside the
+The catalog stands at **231 tools** — 227 served by the GUI plugin, 212 by the headless
+server, 208 by both. **Requires Ghidra 12.2 and Java 25**, as 7.1.0 did. Alongside the
 fixes listed in [CHANGELOG.md](../../CHANGELOG.md) (`disassemble_bytes` no longer
 starts auto-analysis, `convert_number` negatives, `get_type_size` built-ins,
 `list_strings` `min_length`, advisory name similarity, auto-connect and oversized

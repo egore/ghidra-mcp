@@ -6,6 +6,15 @@ Complete version history for the Ghidra MCP Server project.
 
 ## Unreleased
 
+### Fixed — `set_function_prototype` rejected template names containing a comma
+
+- A prototype such as `void Foo<int, char>::Bar(int x)` or `int f(Map<int, char> *m)` failed
+  to parse: Ghidra's signature parser takes the last whitespace-delimited token as the
+  function name and splits the argument list on every comma. When the prototype as written
+  does not parse, the template argument lists are now masked for the parse and the parameter
+  types are resolved from their original text afterwards. Prototypes that parsed before are
+  untouched.
+
 ### Fixed — namespace listing, rename and removal were unreliable for agents
 
 - `list_program_items(kind=namespaces)` listed only namespaces that held a symbol,

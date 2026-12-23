@@ -1161,13 +1161,13 @@ Map<String, Object> out = new LinkedHashMap<>();
             // prototype as written fails, retry once without them.
             ghidra.program.model.data.FunctionDefinitionDataType sig;
             try {
-                sig = parser.parse(null, prototype);
+                sig = parseAllowingTemplates(parser, dtm, prototype);
             } catch (Exception first) {
                 String stripped = ServiceUtils.stripTypeQualifiers(prototype);
                 if (stripped.equals(prototype)) {
                     throw first;
                 }
-                sig = parser.parse(null, stripped);
+                sig = parseAllowingTemplates(parser, dtm, stripped);
                 qualifiersIgnored = true;
                 Msg.info(this, "Parsed prototype after dropping const/volatile: " + stripped);
             }
@@ -1227,6 +1227,48 @@ Map<String, Object> out = new LinkedHashMap<>();
             errorMessage.append(QUALIFIERS_IGNORED_NOTE);
         }
         return signatureApplied;
+    }
+
+    /**
+     * Parses as written; when that fails and the prototype holds a template argument list with a
+     * comma (which the parser cannot split), parses a masked copy and restores what was masked.
+     * The first failure is rethrown if there is nothing to mask.
+     */
+    private ghidra.program.model.data.FunctionDefinitionDataType parseAllowingTemplates(
+            ghidra.app.util.parser.FunctionSignatureParser parser, DataTypeManager dtm, String prototype)
+            throws Exception {
+        try {
+            return parser.parse(null, prototype);
+        } catch (Exception first) {
+            TemplatePrototype template = TemplatePrototype.mask(prototype);
+            if (template == null) {
+                throw first;
+            }
+            ghidra.program.model.data.FunctionDefinitionDataType sig =
+                parser.parse(null, template.masked());
+            if (sig == null) {
+                return null;
+            }
+            if (template.functionName() != null) {
+                sig.setName(template.functionName());
+            }
+            ghidra.program.model.data.ParameterDefinition[] args = sig.getArguments();
+            for (TemplatePrototype.MaskedParam masked : template.params()) {
+                DataType type = ServiceUtils.resolveDataType(dtm, masked.typeText());
+                if (type == null) {
+                    throw new ghidra.app.util.cparser.C.ParseException(
+                        "Can't resolve datatype: " + masked.typeText());
+                }
+                if (masked.index() >= args.length) {
+                    throw new ghidra.app.util.cparser.C.ParseException(
+                        "Can't parse function arguments");
+                }
+                args[masked.index()] = new ghidra.program.model.data.ParameterDefinitionImpl(
+                    masked.name(), type, null);
+            }
+            sig.setArguments(args);
+            return sig;
+        }
     }
 
     /** Surfaced as a warning on success; {@code setFunctionPrototypeEndpoint} splits the buffer by line. */
